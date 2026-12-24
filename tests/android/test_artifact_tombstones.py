@@ -159,6 +159,49 @@ class TestTombstoneCrashArtifact:
         alerts = tombstone_artifact.alertstore.alerts
         assert [alert.matched_indicator.value for alert in alerts] == [ioc]
 
+    @pytest.mark.parametrize("merged", [False, True])
+    def test_text_cmdline_without_binary_path(self, indicators_factory, merged):
+        artifact = TombstoneCrashArtifact()
+        cmdline = "/data/local/tmp/implant --config /data/local/tmp/config"
+        content = (
+            "Build fingerprint: 'test'\n"
+            "Revision: '0'\n"
+            "Timestamp: 2021-09-29 17:43:49+0200\n"
+            f"Cmdline: {cmdline}\n"
+            "pid: 9850, tid: 9893, name: worker\n"
+            "uid: 10123\n"
+            "signal 6 (SIGABRT), code -1 (SI_QUEUE), fault addr --------\n"
+        )
+        artifact.parse("tombstone_00", datetime.datetime(2021, 9, 29), content.encode())
+        if merged:
+            # The bugreport module fills missing protobuf fields from text.
+            artifact.results[0]["file_name"] = "tombstone_00.pb"
+            artifact.results[0]["sources"] = {
+                "protobuf": {"record": {"command_line": []}}
+            }
+        artifact.indicators = indicators_factory(processes=["config", "implant"])
+        artifact.check_indicators()
+
+        assert [a.matched_indicator.value for a in artifact.alertstore.alerts] == [
+            "implant"
+        ]
+        assert artifact.results[0]["command_line"] == [cmdline]
+
+    def test_protobuf_preserves_spaces_in_executable(self, indicators_factory):
+        with open(get_artifact("android_data/tombstone_process.pb"), "rb") as f:
+            tombstone = Tombstone().parse(f.read())
+        tombstone.command_line = ["/data/local/tmp/my implant", "--config"]
+        artifact = TombstoneCrashArtifact()
+        artifact.parse_protobuf(
+            "tombstone_00.pb", datetime.datetime(2023, 4, 12), bytes(tombstone)
+        )
+        artifact.indicators = indicators_factory(processes=["my", "my implant"])
+        artifact.check_indicators()
+
+        assert [a.matched_indicator.value for a in artifact.alertstore.alerts] == [
+            "my implant"
+        ]
+
     def test_check_process_of_protobuf_tombstone(self, indicator_file):
         with open(get_artifact("android_data/tombstone_process.pb"), "rb") as f:
             tombstone = Tombstone().parse(f.read())

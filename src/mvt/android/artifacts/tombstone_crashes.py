@@ -99,9 +99,18 @@ class TombstoneCrashArtifact(AndroidArtifact):
             # process_name is the name of the crashed thread. The process itself
             # is in binary_path (text) or the first argument of command_line. The
             # process of an app is named "package" or "package:process".
-            process = result.get("binary_path") or next(
-                iter(result.get("command_line") or []), ""
-            )
+            process = result.get("binary_path") or ""
+            command_line = result.get("command_line")
+            if not process and command_line:
+                # Text stores the entire Cmdline in one string. Protobuf
+                # already separates arguments, so argv[0] may contain spaces.
+                process = command_line[0]
+                # A merged record can also inherit Cmdline from the text file.
+                protobuf = result.get("sources", {}).get("protobuf", {}).get("record")
+                if not result["file_name"].endswith(".pb") or (
+                    protobuf is not None and not protobuf.get("command_line")
+                ):
+                    process = next(iter(process.split(maxsplit=1)), "")
             ioc_match = self.indicators.check_processes(
                 [result["process_name"], process]
             ) or self.indicators.check_app_id(process.split(":", 1)[0])
